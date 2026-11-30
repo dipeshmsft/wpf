@@ -157,8 +157,8 @@ public sealed class WispOrphanedTouchTests
             _previousPromotionOwner = Logic.CurrentMousePromotionStylusDevice;
             _leftBefore = Logic.GetMouseLeftOrRightButtonState(true);
             _rightBefore = Logic.GetMouseLeftOrRightButtonState(false);
-            Logic.UpdateMouseButtonState(RawMouseActions.Button1Release);
-            Logic.UpdateMouseButtonState(RawMouseActions.Button2Release);
+            Logic.UpdateMouseButtonState(RawMouseActions.Button1Release, null);
+            Logic.UpdateMouseButtonState(RawMouseActions.Button2Release, null);
         }
 
         internal WispLogic Logic { get; }
@@ -173,7 +173,7 @@ public sealed class WispOrphanedTouchTests
             Set(stylus, "_fInAir", false);
             Set(stylus, "_fGestureWasFired", true);
             Set(stylus, "_fLeftButtonDownTrigger", left);
-            Assert.True(Logic.UpdateMouseButtonState(WispOrphanedTouchTests.Press(left)));
+            Assert.True(Logic.UpdateMouseButtonState(WispOrphanedTouchTests.Press(left), stylus));
             Set(stylus, "_promotedMouseState", MouseButtonState.Pressed);
         }
 
@@ -193,9 +193,9 @@ public sealed class WispOrphanedTouchTests
             s_currentStylus.SetValue(Logic, _previousStylus);
             Logic.CurrentMousePromotionStylusDevice = _previousPromotionOwner;
             Logic.UpdateMouseButtonState(_leftBefore == MouseButtonState.Pressed
-                ? RawMouseActions.Button1Press : RawMouseActions.Button1Release);
+                ? RawMouseActions.Button1Press : RawMouseActions.Button1Release, null);
             Logic.UpdateMouseButtonState(_rightBefore == MouseButtonState.Pressed
-                ? RawMouseActions.Button2Press : RawMouseActions.Button2Release);
+                ? RawMouseActions.Button2Press : RawMouseActions.Button2Release, null);
         }
     }
 }

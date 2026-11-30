@@ -1867,7 +1867,7 @@ namespace System.Windows.Input.StylusWisp
             if (_promotedMouseState == MouseButtonState.Pressed)
             {
                 _promotedMouseState = MouseButtonState.Released;
-                _stylusLogic.UpdateMouseButtonState(_fLeftButtonDownTrigger ? RawMouseActions.Button1Release : RawMouseActions.Button2Release);
+                _stylusLogic.UpdateMouseButtonState(_fLeftButtonDownTrigger ?                 RawMouseActions.Button1Release : RawMouseActions.Button2Release, this);
             }
         }
 
