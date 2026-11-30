@@ -1,6 +1,8 @@
 ﻿// Licensed to the .NET Foundation under one or more agreements.
 // The .NET Foundation licenses this file to you under the MIT license.
 
+using System.Reflection;
+
 namespace System.Windows.Interop.Tests;
 
 public class ComponentDispatcherTests
@@ -266,6 +268,44 @@ public class ComponentDispatcherTests
         // Clean up to avoid leaking modal state to other tests.
         ComponentDispatcher.PopModal();
         ComponentDispatcher.PopModal();
+    }
+
+    [Fact]
+    public void ModalPushedPopped_NestedPushPop_RaisedForEveryLevel()
+    {
+        Assert.False(ComponentDispatcher.IsThreadModal);
+        List<string> events = [];
+        EventHandler enter = (s, e) => events.Add("Enter");
+        EventHandler leave = (s, e) => events.Add("Leave");
+        EventHandler pushed = (s, e) => events.Add("Pushed");
+        EventHandler popped = (s, e) => events.Add("Popped");
+        ComponentDispatcher.EnterThreadModal += enter;
+        ComponentDispatcher.LeaveThreadModal += leave;
+        // The events are internal and WindowsBase's InternalsVisibleTo key doesn't match this assembly.
+        EventInfo modalPushed = typeof(ComponentDispatcher).GetEvent("ModalPushed", BindingFlags.Static | BindingFlags.NonPublic)!;
+        EventInfo modalPopped = typeof(ComponentDispatcher).GetEvent("ModalPopped", BindingFlags.Static | BindingFlags.NonPublic)!;
+        modalPushed.GetAddMethod(nonPublic: true)!.Invoke(null, [pushed]);
+        modalPopped.GetAddMethod(nonPublic: true)!.Invoke(null, [popped]);
+        try
+        {
+            ComponentDispatcher.PushModal();
+            ComponentDispatcher.PushModal();
+            ComponentDispatcher.PopModal();
+            ComponentDispatcher.PopModal();
+
+            // Unbalanced.
+            ComponentDispatcher.PopModal();
+        }
+        finally
+        {
+            ComponentDispatcher.EnterThreadModal -= enter;
+            ComponentDispatcher.LeaveThreadModal -= leave;
+            modalPushed.GetRemoveMethod(nonPublic: true)!.Invoke(null, [pushed]);
+            modalPopped.GetRemoveMethod(nonPublic: true)!.Invoke(null, [popped]);
+        }
+
+        Assert.Equal(new[] { "Enter", "Pushed", "Pushed", "Popped", "Popped", "Leave" }, events);
+        Assert.False(ComponentDispatcher.IsThreadModal);
     }
 
     [Fact]

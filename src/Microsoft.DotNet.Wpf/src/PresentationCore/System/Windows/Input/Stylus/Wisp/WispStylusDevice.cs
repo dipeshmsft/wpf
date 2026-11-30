@@ -1673,7 +1673,7 @@ namespace System.Windows.Input.StylusWisp
                     RawMouseActions actions = _fLeftButtonDownTrigger ? RawMouseActions.Button1Press : RawMouseActions.Button2Press;
 
                     // StylusLogic manages the mouse state reported to the MouseDevice to deal with multiple stylusdevice input.
-                    if (_stylusLogic.UpdateMouseButtonState(actions))
+                    if (_stylusLogic.UpdateMouseButtonState(this, actions))
                     {
                         // See if we need to set the Mouse Activate flag.
                         InputManager inputManager = (InputManager)Dispatcher.InputManager;
@@ -1810,7 +1810,7 @@ namespace System.Windows.Input.StylusWisp
                                                     RawMouseActions.Button2Release;
                     // Make sure we only promote a mouse up if the mouse is in the down 
                     // state (UpdateMousebuttonState returns true in that case)!
-                    if (_stylusLogic.UpdateMouseButtonState(actions))
+                    if (_stylusLogic.UpdateMouseButtonState(this, actions))
                     {
                         return actions;
                     }

@@ -145,15 +145,31 @@ namespace System.Windows.Input
         {
             Activate();
 
-            _activeDeviceCount++;
-
-            if (_activeDeviceCount == 1)
+            if (AddActiveDevice() == 1)
             {
                 IsPrimary = true;
                 OnActivateImpl();
             }
 
             PromotingToOther = true;
+        }
+
+        /// <summary>
+        /// Counts this device as active and returns the number of active devices it competes
+        /// with for primary status (including itself).  Stacks can override this to count
+        /// devices in a narrower context than the thread.
+        /// </summary>
+        protected virtual int AddActiveDevice()
+        {
+            return ++_activeDeviceCount;
+        }
+
+        /// <summary>
+        /// Reverses <see cref="AddActiveDevice"/>.
+        /// </summary>
+        protected virtual void RemoveActiveDevice()
+        {
+            _activeDeviceCount--;
         }
 
         /// <summary>
@@ -168,7 +184,7 @@ namespace System.Windows.Input
             PromotingToOther = true;
             DownHandled = false;
 
-            _activeDeviceCount--;
+            RemoveActiveDevice();
 
             OnDeactivateImpl();
 

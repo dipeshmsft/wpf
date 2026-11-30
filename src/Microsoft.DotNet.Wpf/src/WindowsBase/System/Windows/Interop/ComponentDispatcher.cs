@@ -239,6 +239,36 @@ namespace System.Windows.Interop
             }
         }
 
+        /// <summary>
+        /// Raised on every PushModal on this thread, including nested ones.
+        ///</summary>
+        internal static event EventHandler ModalPushed
+        {
+            add
+            {
+                ComponentDispatcher.CurrentThreadData.ModalPushed += value;
+            }
+            remove
+            {
+                ComponentDispatcher.CurrentThreadData.ModalPushed -= value;
+            }
+        }
+
+        /// <summary>
+        /// Raised on every balanced PopModal on this thread, including nested ones.
+        ///</summary>
+        internal static event EventHandler ModalPopped
+        {
+            add
+            {
+                ComponentDispatcher.CurrentThreadData.ModalPopped += value;
+            }
+            remove
+            {
+                ComponentDispatcher.CurrentThreadData.ModalPopped -= value;
+            }
+        }
+
         // member data
         private static System.LocalDataStoreSlot _threadSlot;
     }

@@ -47,6 +47,8 @@ namespace System.Windows.Interop
                 if(null != _enterThreadModal)
                     _enterThreadModal(null, EventArgs.Empty);
             }
+
+            _modalPushed?.Invoke(null, EventArgs.Empty);
         }
 
         /// <summary>
@@ -55,6 +57,13 @@ namespace System.Windows.Interop
         public void PopModal()
         {
             _modalCount -= 1;
+
+            // Unbalanced pops are clamped below and are not reported.
+            if (_modalCount >= 0)
+            {
+                _modalPopped?.Invoke(null, EventArgs.Empty);
+            }
+
             if(0 == _modalCount)
             {
                 if(null != _leaveThreadModal)
@@ -215,6 +224,40 @@ namespace System.Windows.Interop
             }
         }
         private event EventHandler _leaveThreadModal;
+
+        /// <summary>
+        /// Raised on every PushModal call, unlike EnterThreadModal which is only
+        /// raised for the outermost one.
+        ///</summary>
+        internal event EventHandler ModalPushed
+        {
+            add
+            {
+                _modalPushed += value;
+            }
+            remove
+            {
+                _modalPushed -= value;
+            }
+        }
+        private event EventHandler _modalPushed;
+
+        /// <summary>
+        /// Raised on every balanced PopModal call, unlike LeaveThreadModal which is only
+        /// raised for the outermost one.
+        ///</summary>
+        internal event EventHandler ModalPopped
+        {
+            add
+            {
+                _modalPopped += value;
+            }
+            remove
+            {
+                _modalPopped -= value;
+            }
+        }
+        private event EventHandler _modalPopped;
 
         private int _modalCount;
                 

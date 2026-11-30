@@ -115,25 +115,48 @@ namespace System.Windows.Input.StylusWisp
             }
         }
 
+        /// <summary>
+        ///     The touch promotion scope (modal level) this device was last activated in.
+        ///     All of its activation accounting is applied to this scope, even if a nested
+        ///     modal loop has since pushed a newer one.
+        /// </summary>
+        internal WispLogic.TouchPromotionScope PromotionScope
+        {
+            get { return _promotionScope; }
+        }
+
+        protected override int AddActiveDevice()
+        {
+            base.AddActiveDevice();
+
+            _promotionScope = _stylusLogic.CurrentTouchPromotionScope;
+            return ++_promotionScope.ActiveTouchCount;
+        }
+
+        protected override void RemoveActiveDevice()
+        {
+            base.RemoveActiveDevice();
+
+            _promotionScope.ActiveTouchCount--;
+        }
+
         protected override void OnActivateImpl()
         {
-            if (ActiveDeviceCount == 1)
-            {
-                _stylusLogic.CurrentMousePromotionStylusDevice = StylusDevice;
-            }
+            // Only called for the first active touch of the scope.
+            _promotionScope.PromotionOwner = StylusDevice;
         }
 
         protected override void OnDeactivateImpl()
         {
             _storedStagingAreaItems?.Clear();
 
-            if (ActiveDeviceCount == 0)
+            if (_promotionScope.ActiveTouchCount == 0)
             {
-                _stylusLogic.CurrentMousePromotionStylusDevice = null;
+                _promotionScope.PromotionOwner = null;
             }
             else if (IsPrimary)
             {
-                _stylusLogic.CurrentMousePromotionStylusDevice = NoMousePromotionStylusDevice;
+                _promotionScope.PromotionOwner = NoMousePromotionStylusDevice;
             }
         }
 
@@ -142,6 +165,8 @@ namespace System.Windows.Input.StylusWisp
         #region Data
 
         private WispLogic _stylusLogic;
+
+        private WispLogic.TouchPromotionScope _promotionScope;
 
         private WispLogic.StagingAreaInputItemList _storedStagingAreaItems;
 

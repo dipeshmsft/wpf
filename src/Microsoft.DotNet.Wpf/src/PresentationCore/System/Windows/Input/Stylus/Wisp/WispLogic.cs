@@ -50,6 +50,10 @@ namespace System.Windows.Input.StylusWisp
             ReadSystemConfig();
 
             _dlgInputManagerProcessInput = new DispatcherOperationCallback(InputManagerProcessInput);
+
+            _touchPromotionScopes.Push(new TouchPromotionScope());
+            ComponentDispatcher.ModalPushed += OnModalPushed;
+            ComponentDispatcher.ModalPopped += OnModalPopped;
         }
 
         private void OnDispatcherShutdown(object sender, EventArgs e)
@@ -1638,9 +1642,10 @@ namespace System.Windows.Input.StylusWisp
                 // that we dont leave mouse in an inconsistent pressed state.
                 // Also promote if this is the first Up after leaving drag/drop,
                 // to reset the state of tracking Moves 
+                TouchPromotionScope scope = GetTouchPromotionScope(stylusDevice);
                 if (shouldPromoteToMouse && promotingToOther &&
-                    (_mouseLeftButtonState == MouseButtonState.Pressed ||
-                    _mouseRightButtonState == MouseButtonState.Pressed ||
+                    (scope.LeftButtonState == MouseButtonState.Pressed ||
+                    scope.RightButtonState == MouseButtonState.Pressed ||
                     _leavingDragDrop))
                 {
                     PromoteMainToMouse(stagingItem);
@@ -1699,24 +1704,133 @@ namespace System.Windows.Input.StylusWisp
 
         private bool ShouldPromoteToMouse(WispStylusDevice stylusDevice)
         {
-            if (CurrentMousePromotionStylusDevice == null ||
-                CurrentMousePromotionStylusDevice == stylusDevice)
+            TouchPromotionScope scope = GetTouchPromotionScope(stylusDevice);
+
+            // A touch that is still active from an outer modal level must not drive the
+            // mouse for (or block promotion in) the modal UI that is now on top.
+            if (scope != CurrentTouchPromotionScope)
             {
-                return true;
+                return false;
             }
-            return false;
+
+            object owner = scope.PromotionOwner;
+            return owner == null || owner == stylusDevice;
         }
 
         /// <summary>
-        ///     The stylusdevice object which should promote to mouse.
+        ///     The stylusdevice object which should promote to mouse in the current scope.
         ///     Should promote to mouse if this is null.
         ///     This could also a dummy object to avoid promotion at all.
         /// </summary>
         internal object CurrentMousePromotionStylusDevice
         {
-            get;
-            set;
+            get { return CurrentTouchPromotionScope.PromotionOwner; }
+            set { CurrentTouchPromotionScope.PromotionOwner = value; }
         }
+
+        #region Touch promotion scopes
+
+        // Touch to mouse promotion bookkeeping (active touch count, promotion owner and the
+        // promoted mouse button state) is kept per modal level.  Every ComponentDispatcher.PushModal
+        // (e.g. Window.ShowDialog) opens a fresh, empty scope and every PopModal closes it and
+        // resumes the outer one.  A touch keeps the scope it was activated in, so touches that
+        // are still down (or still finishing their up) on the now disabled outer UI only update
+        // their own scope and can neither block nor be promoted into the modal UI.
+
+        /// <summary>
+        ///     Touch to mouse promotion state for one modal level.
+        /// </summary>
+        internal sealed class TouchPromotionScope
+        {
+            internal int ActiveTouchCount;
+
+            /// <summary>
+            ///     The stylus device allowed to promote to mouse, null if any may,
+            ///     or a sentinel if none may.
+            /// </summary>
+            internal object PromotionOwner;
+
+            internal MouseButtonState LeftButtonState = MouseButtonState.Released;
+
+            internal MouseButtonState RightButtonState = MouseButtonState.Released;
+        }
+
+        internal TouchPromotionScope CurrentTouchPromotionScope
+        {
+            get { return _touchPromotionScopes.Peek(); }
+        }
+
+        internal int TouchPromotionScopeDepth
+        {
+            get { return _touchPromotionScopes.Count; }
+        }
+
+        /// <summary>
+        ///     The scope an active touch was activated in; otherwise (pens, mice, touches between
+        ///     contacts) the current scope.
+        /// </summary>
+        internal TouchPromotionScope GetTouchPromotionScope(WispStylusDevice stylusDevice)
+        {
+            WispStylusTouchDevice touchDevice = stylusDevice?.TouchDevice;
+            if (touchDevice != null && touchDevice.IsActive && touchDevice.PromotionScope != null)
+            {
+                return touchDevice.PromotionScope;
+            }
+
+            return CurrentTouchPromotionScope;
+        }
+
+        internal void OnModalPushed(object sender, EventArgs e)
+        {
+            _touchPromotionScopes.Push(new TouchPromotionScope());
+        }
+
+        internal void OnModalPopped(object sender, EventArgs e)
+        {
+            // The base scope is never popped (e.g. this WispLogic was created inside a modal loop).
+            if (_touchPromotionScopes.Count == 1)
+            {
+                return;
+            }
+
+            _touchPromotionScopes.Pop();
+
+            // Touches of the outer scope that were lifted while its windows were disabled
+            // have already updated its count and owner.  Their promoted mouse presses were
+            // never released though, so only keep a pressed button if a device of this scope
+            // is still holding it.
+            TouchPromotionScope scope = CurrentTouchPromotionScope;
+            bool leftHeld = false;
+            bool rightHeld = false;
+
+            if (_tabletDeviceCollection != null)
+            {
+                foreach (TabletDevice tabletDevice in _tabletDeviceCollection)
+                {
+                    foreach (StylusDevice device in tabletDevice.StylusDevices)
+                    {
+                        WispStylusDevice stylusDevice = device.As<WispStylusDevice>();
+                        if (stylusDevice != null && stylusDevice.SentMouseDown && GetTouchPromotionScope(stylusDevice) == scope)
+                        {
+                            leftHeld |= stylusDevice.LeftIsActiveMouseButton;
+                            rightHeld |= !stylusDevice.LeftIsActiveMouseButton;
+                        }
+                    }
+                }
+            }
+
+            if (!leftHeld)
+            {
+                scope.LeftButtonState = MouseButtonState.Released;
+            }
+
+            if (!rightHeld)
+            {
+                scope.RightButtonState = MouseButtonState.Released;
+            }
+        }
+
+        #endregion
 
 
         /////////////////////////////////////////////////////////////////////
@@ -1957,49 +2071,62 @@ namespace System.Windows.Input.StylusWisp
         {
             if (leftButton)
             {
-                return _mouseLeftButtonState;
+                return CurrentTouchPromotionScope.LeftButtonState;
             }
             else
             {
-                return _mouseRightButtonState;
+                return CurrentTouchPromotionScope.RightButtonState;
             }
         }
 
         internal bool UpdateMouseButtonState(RawMouseActions actions)
+        {
+            return UpdateMouseButtonState(CurrentTouchPromotionScope, actions);
+        }
+
+        /// <summary>
+        ///     Updates the promoted mouse button state of the scope the given device belongs to.
+        /// </summary>
+        internal bool UpdateMouseButtonState(WispStylusDevice stylusDevice, RawMouseActions actions)
+        {
+            return UpdateMouseButtonState(GetTouchPromotionScope(stylusDevice), actions);
+        }
+
+        private static bool UpdateMouseButtonState(TouchPromotionScope scope, RawMouseActions actions)
         {
             bool updated = false;
 
             switch (actions)
             {
                 case RawMouseActions.Button1Press:
-                    if (_mouseLeftButtonState != MouseButtonState.Pressed)
+                    if (scope.LeftButtonState != MouseButtonState.Pressed)
                     {
                         updated = true;
-                        _mouseLeftButtonState = MouseButtonState.Pressed;
+                        scope.LeftButtonState = MouseButtonState.Pressed;
                     }
                     break;
 
                 case RawMouseActions.Button1Release:
-                    if (_mouseLeftButtonState != MouseButtonState.Released)
+                    if (scope.LeftButtonState != MouseButtonState.Released)
                     {
                         updated = true;
-                        _mouseLeftButtonState = MouseButtonState.Released;
+                        scope.LeftButtonState = MouseButtonState.Released;
                     }
                     break;
 
                 case RawMouseActions.Button2Press:
-                    if (_mouseRightButtonState != MouseButtonState.Pressed)
+                    if (scope.RightButtonState != MouseButtonState.Pressed)
                     {
                         updated = true;
-                        _mouseRightButtonState = MouseButtonState.Pressed;
+                        scope.RightButtonState = MouseButtonState.Pressed;
                     }
                     break;
 
                 case RawMouseActions.Button2Release:
-                    if (_mouseRightButtonState != MouseButtonState.Released)
+                    if (scope.RightButtonState != MouseButtonState.Released)
                     {
                         updated = true;
-                        _mouseRightButtonState = MouseButtonState.Released;
+                        scope.RightButtonState = MouseButtonState.Released;
                     }
                     break;
             }
@@ -2010,8 +2137,8 @@ namespace System.Windows.Input.StylusWisp
         private void UpdateMouseState()
         {
             MouseDevice mouseDevice = _inputManager.PrimaryMouseDevice;
-            _mouseLeftButtonState = mouseDevice.GetButtonStateFromSystem(MouseButton.Left);
-            _mouseRightButtonState = mouseDevice.GetButtonStateFromSystem(MouseButton.Right);
+            CurrentTouchPromotionScope.LeftButtonState = mouseDevice.GetButtonStateFromSystem(MouseButton.Left);
+            CurrentTouchPromotionScope.RightButtonState = mouseDevice.GetButtonStateFromSystem(MouseButton.Right);
         }
 
 
@@ -3545,16 +3672,18 @@ namespace System.Windows.Input.StylusWisp
             // See if we need to update the mouse state when going enabled.
             if (!disabled && _currentStylusDevice != null)
             {
+                TouchPromotionScope scope = CurrentTouchPromotionScope;
+
                 // If we are in air or have not fired down the set mouse in up state.
                 if (_currentStylusDevice.InAir || !_currentStylusDevice.GestureWasFired)
                 {
-                    _mouseLeftButtonState = MouseButtonState.Released;
-                    _mouseRightButtonState = MouseButtonState.Released;
+                    scope.LeftButtonState = MouseButtonState.Released;
+                    scope.RightButtonState = MouseButtonState.Released;
                 }
                 else
                 {
-                    _mouseLeftButtonState = _currentStylusDevice.LeftIsActiveMouseButton ? MouseButtonState.Pressed : MouseButtonState.Released;
-                    _mouseRightButtonState = !_currentStylusDevice.LeftIsActiveMouseButton ? MouseButtonState.Pressed : MouseButtonState.Released;
+                    scope.LeftButtonState = _currentStylusDevice.LeftIsActiveMouseButton ? MouseButtonState.Pressed : MouseButtonState.Released;
+                    scope.RightButtonState = !_currentStylusDevice.LeftIsActiveMouseButton ? MouseButtonState.Pressed : MouseButtonState.Released;
                 }
             }
         }
@@ -3678,8 +3807,7 @@ namespace System.Windows.Input.StylusWisp
         private int _lastStylusDeviceId;
         private bool _lastMouseMoveFromStylus = true; // Default to true to help first time use issues.   
 
-        private MouseButtonState _mouseLeftButtonState = MouseButtonState.Released;
-        private MouseButtonState _mouseRightButtonState = MouseButtonState.Released;
+        private readonly Stack<TouchPromotionScope> _touchPromotionScopes = new Stack<TouchPromotionScope>();
 
         private StylusPlugInCollection _activeMousePlugInCollection;
         private StylusPointDescription _mousePointDescription;
